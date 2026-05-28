@@ -1,0 +1,70 @@
+global:
+  resolve_timeout: 5m
+  smtp_from: 'alerts@company.com'
+  smtp_smarthost: 'smtp.gmail.com:587'
+  smtp_auth_username: 'alerts@company.com'
+  smtp_auth_password: '{{ .SMTPPassword }}'
+  slack_api_url: '{{ .SlackWebhookURL }}'
+
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+route:
+  receiver: default
+  group_by: ['alertname', 'cluster', 'service']
+  group_wait: 10s
+  group_interval: 10m
+  repeat_interval: 1h
+  routes:
+    - match:
+        severity: critical
+      receiver: critical-alerts
+      continue: true
+    - match:
+        severity: warning
+      receiver: warning-alerts
+    - match:
+        alertname: Watchdog
+      receiver: null
+
+receivers:
+  - name: null
+
+  - name: default
+    slack_configs:
+      - channel: '#alerts-general'
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        text: |
+          {{ range .Alerts }}
+          *Alert:* {{ .Annotations.summary }}
+          *Description:* {{ .Annotations.description }}
+          *Severity:* {{ .Labels.severity }}
+          {{ end }}
+
+  - name: critical-alerts
+    pagerduty_configs:
+      - service_key: '{{ .PagerDutyKey }}'
+    slack_configs:
+      - channel: '#alerts-critical'
+        title: '🔴 CRITICAL: {{ .CommonLabels.alertname }}'
+        text: |
+          {{ range .Alerts }}
+          *Alert:* {{ .Annotations.summary }}
+          *Description:* {{ .Annotations.description }}
+          *Runbook:* {{ .Annotations.runbook }}
+          {{ end }}
+    email_configs:
+      - to: 'oncall@company.com'
+        require_tls: true
+
+  - name: warning-alerts
+    slack_configs:
+      - channel: '#alerts-warning'
+        title: '⚠️ WARNING: {{ .CommonLabels.alertname }}'
+
+inhibit_rules:
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'cluster', 'service']
